@@ -1,7 +1,7 @@
-name: Release Please (réutilisable)
+name: Release Please (reusable)
 
-# Versions et notes de version via release-please, pour tout dépôt de l'organisation.
-# Appel depuis un dépôt (.github/workflows/release.yml) :
+# Versions and release notes with release-please, for any repository of the organization.
+# Call from a repository (.github/workflows/release.yml):
 #
 #   on:
 #     push:
@@ -11,19 +11,19 @@ name: Release Please (réutilisable)
 #     pull-requests: write
 #   jobs:
 #     release-please:
-#       uses: AtiCommunity/shared-workflows/.github/workflows/release-please.yml@<empreinte>
+#       uses: AtiCommunity/shared-workflows/.github/workflows/release-please.yml@<sha>
 #
-# Réglage requis : Settings > Actions > General > « Allow GitHub Actions to create and approve pull requests ».
+# Required setting: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
 
 on:
   workflow_call:
     inputs:
       config-file:
-        description: Fichier de configuration de release-please
+        description: release-please configuration file
         type: string
         default: release-please-config.json
       manifest-file:
-        description: Fichier manifeste de release-please
+        description: release-please manifest file
         type: string
         default: .release-please-manifest.json
 

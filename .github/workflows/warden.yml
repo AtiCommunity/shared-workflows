@@ -1,8 +1,8 @@
-name: Gardien
+name: Warden
 
-# Workflow « gardien » : attend que toutes les autres vérifications du commit soient
-# terminées et échoue si l'une échoue. Prévu pour « Require workflows to pass before
-# merging » (ruleset de l'organisation) ; voir le README du dépôt. Aucune liste de noms.
+# Warden: waits for every other check on the commit to finish and fails if any of them
+# fails. Meant for "Require workflows to pass before merging" (organization ruleset);
+# see the repository README. No list of check names to maintain.
 
 on:
   pull_request:
@@ -10,7 +10,7 @@ on:
   merge_group:
 
 concurrency:
-  group: gardien-${{ github.event.pull_request.number || github.ref }}
+  group: warden-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -18,19 +18,19 @@ permissions:
   statuses: read
 
 jobs:
-  gardien:
-    name: gardien
+  warden:
+    name: warden
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Attendre les autres vérifications
+      - name: Wait for the other checks
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          SELF: gardien
-          # Délai d'apparition : laisse le temps aux vérifications lancées après le
-          # gardien (CodeQL, etc.) de se déclarer avant de conclure.
+          SELF: warden
+          # Grace period: gives checks started after the warden (CodeQL, etc.)
+          # time to show up before concluding.
           GRACE: "60"
           MAX_WAIT: "2400"
           INTERVAL: "15"
@@ -48,18 +48,18 @@ jobs:
             pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$all")
             elapsed=$(( $(date +%s) - start ))
             if [ -n "$failed" ]; then
-              echo "::error::Vérifications en échec :"
+              echo "::error::Failed checks:"
               echo "$failed"
               exit 1
             fi
             if [ "$pending" -eq 0 ] && [ "$elapsed" -ge "$GRACE" ]; then
-              echo "$total vérification(s) terminée(s), aucune en échec."
+              echo "$total check(s) completed, none failed."
               exit 0
             fi
             if [ "$elapsed" -ge "$MAX_WAIT" ]; then
-              echo "::error::Délai dépassé : $pending vérification(s) encore en cours."
+              echo "::error::Timed out: $pending check(s) still running."
               exit 1
             fi
-            echo "[$elapsed s] $total vérification(s), $pending en cours…"
+            echo "[${elapsed}s] $total check(s), $pending running..."
             sleep "$INTERVAL"
           done
