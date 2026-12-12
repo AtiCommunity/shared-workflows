@@ -1,59 +1,59 @@
 # shared-workflows
 
-Workflows communs de l'organisation AtiCommunity.
+Shared workflows of the AtiCommunity organization.
 
-## `gardien.yml` : le gardien
+## `warden.yml`: the Warden
 
-Attend que **toutes les autres vérifications** du commit (checks et statuts) soient terminées, et échoue si l'une échoue. Aucune liste de noms à maintenir : il s'adapte à chaque projet (tests, e2e, CodeQL, MegaLinter… seulement s'ils existent).
+Waits for **every other check** on the commit (check runs and statuses) to finish, and fails if any of them fails. No list of names to maintain: it adapts to each project (tests, e2e, CodeQL, MegaLinter… only if they exist).
 
-- Il s'exclut lui-même, attend au moins 60 s (pour laisser CodeQL se déclarer), abandonne après 40 min.
-- Permissions minimales (`checks: read`, `statuses: read`), aucune action externe.
+- It excludes itself, waits at least 60 s (so CodeQL can show up), and gives up after 40 min.
+- Minimal permissions (`checks: read`, `statuses: read`), no third-party action.
 
-### L'activer sur tous les dépôts
+### Enable it on every repository
 
-1. Organisation → **Settings** → **Rules** → **Rulesets** → **New branch ruleset**.
-2. Nom : `Protection de main` ; **Enforcement status** : `Active` (ou `Evaluate` pour essayer d'abord).
-3. **Target repositories** : *All repositories* (ou une sélection).
-4. **Target branches** : *Include default branch*.
-5. Cocher **Require workflows to pass before merging** → **Add workflow** :
-   - dépôt : `AtiCommunity/shared-workflows`
-   - branche/ref : `main`
-   - chemin : `.github/workflows/gardien.yml`
-6. Cocher aussi **Require a pull request before merging** et **Block force pushes**, puis **Create**.
+1. Organization → **Settings** → **Rules** → **Rulesets** → **New branch ruleset**.
+2. Name: `Protect main`; **Enforcement status**: `Active` (or `Evaluate` to try it first).
+3. **Target repositories**: *All repositories* (or a selection).
+4. **Target branches**: *Include default branch*.
+5. Check **Require workflows to pass before merging** → **Add workflow**:
+   - repository: `AtiCommunity/shared-workflows`
+   - branch/ref: `main`
+   - path: `.github/workflows/warden.yml`
+6. Also check **Require a pull request before merging** and **Block force pushes**, then **Create**.
 
-Le dépôt `shared-workflows` doit autoriser l'accès à ses workflows depuis l'organisation (Settings → Actions → General → Access).
+The `shared-workflows` repository must allow access to its workflows from the organization (Settings → Actions → General → Access).
 
-### Limites
+### Limits
 
-- Le gardien ne remplace pas les vérifications : il ne fait que les attendre. Un projet sans aucune CI passe (seul le délai de 60 s s'applique).
-- Pour une vérification lancée plus de 60 s après le gardien, elle peut être ratée ; l'allonger via `GRACE` si besoin.
+- The Warden does not replace checks: it only waits for them. A project without any CI passes (only the 60 s grace period applies).
+- A check started more than 60 s after the Warden may be missed; raise `GRACE` if needed.
 
-## `commune.yml` : la CI commune
+## `ci.yml`: the CI
 
-Détecte le type de projet et ne lance que ce qui s'applique :
+Detects the project type and only runs what applies:
 
-- MegaLinter (saveur adaptée), sans correcteur orthographique (SPELL), copier-coller, grype, kics
-  ni zizmor (déjà lancé à part) ; le projet peut tout réactiver via son `.mega-linter.yml` ;
-- tests et e2e seulement s'ils existent ;
-- gitleaks, zizmor + actionlint (si le dépôt a des workflows) ;
-- revue des dépendances (dépôt public, ou variable `DEPENDENCY_REVIEW=true`) ;
-- Trivy (si Dockerfile). CodeQL reste en « default setup ».
+- MegaLinter (matching flavor), without spell checking (SPELL), copy-paste, grype, kics
+  or zizmor (already run separately); a project can re-enable anything in its `.mega-linter.yml`;
+- tests and e2e only if they exist;
+- gitleaks, zizmor + actionlint (if the repository has workflows);
+- dependency review (public repository, or variable `DEPENDENCY_REVIEW=true`);
+- Trivy (if there is a Dockerfile). CodeQL stays on "default setup".
 
-Ajout au ruleset : comme le gardien, avec le chemin `.github/workflows/commune.yml`.
-Désactiver sur un dépôt : variable Actions `CI_COMMUNE=off` (ou l'exclure du ruleset).
+Add it to the ruleset like the Warden, with the path `.github/workflows/ci.yml`.
+Disable it on a repository: Actions variable `SHARED_CI=off` (the former `CI_COMMUNE=off` still works), or exclude the repository from the ruleset.
 
-Les actions tierces sont épinglées par empreinte. Pour en changer, lancer le workflow `Épingler les actions` :
-il affiche l’empreinte de chaque tag, à reporter dans les fichiers.
+Third-party actions are pinned by commit SHA. To change one, run the `Pin actions` workflow:
+it prints the SHA of each tag, to copy into the files.
 
-Détails par type de projet :
+Details per project type:
 
-- **Node** : version de `engines.node` (majeure), sinon LTS. `typecheck`, `test` et `build` sont lancés s'ils existent comme scripts à la racine du `package.json`.
-- **Base PostgreSQL 18 de test** : activée si le script `test:all` existe, ou si la variable Actions `CI_POSTGRES=true` est posée. Elle fournit `TEST_DATABASE_URL` et `test:all` remplace `test`.
-- **e2e** : si le script `e2e` existe (Chromium, `E2E_BROWSERS=chromium`, `--trace off`), en job séparé ; traces gardées 7 jours en cas d'échec.
-- **MegaLinter** : si le dépôt contient un `.mega-linter.yml`, il fait foi (aucun réglage par défaut n'est ajouté, tout le code est validé) ; sinon réglages par défaut de la commune. Rapports gardés 7 jours.
+- **Node**: version from `engines.node` (major), otherwise LTS. `typecheck`, `test` and `build` run if they exist as scripts in the root `package.json`.
+- **PostgreSQL 18 test database**: enabled if the `test:all` script exists, or if the Actions variable `CI_POSTGRES=true` is set. It provides `TEST_DATABASE_URL`, and `test:all` replaces `test`.
+- **e2e**: if the `e2e` script exists (Chromium, `E2E_BROWSERS=chromium`, `--trace off`), in a separate job; traces kept 7 days on failure.
+- **MegaLinter**: if the repository has a `.mega-linter.yml`, it wins (no default setting is added, the whole codebase is validated); otherwise the CI defaults apply. Reports kept 7 days.
 
-## `release-please.yml` : versions et notes (réutilisable)
+## `release-please.yml`: versions and release notes (reusable)
 
-Workflow `workflow_call` : release-please avec `release-please-config.json` et `.release-please-manifest.json` du dépôt appelant (entrées `config-file` et `manifest-file` pour changer).
-Exemple d'appel en tête du fichier ; l'appelant doit donner `contents: write` et `pull-requests: write`, et le dépôt doit autoriser « Allow GitHub Actions to create and approve pull requests ». Référencer par empreinte de commit (zizmor).
-Le dépôt `shared-workflows` doit autoriser l'accès à ses workflows depuis l'organisation (Settings → Actions → General → Access).
+`workflow_call` workflow: release-please with the calling repository's `release-please-config.json` and `.release-please-manifest.json` (inputs `config-file` and `manifest-file` to change them).
+Example call at the top of the file; the caller must grant `contents: write` and `pull-requests: write`, and the repository must allow "Allow GitHub Actions to create and approve pull requests". Reference it by commit SHA (zizmor).
+The `shared-workflows` repository must allow access to its workflows from the organization (Settings → Actions → General → Access).

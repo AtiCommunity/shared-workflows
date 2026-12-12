@@ -1,8 +1,8 @@
-name: CI commune
+name: CI
 
-# CI commune de l'organisation : détecte le type de projet et ne lance que ce qui s'applique.
-# Prévue pour « Require workflows to pass before merging » (comme gardien.yml).
-# Désactivation par dépôt : variable Actions CI_COMMUNE=off. Voir le README.
+# Organization CI: detects the project type and only runs what applies.
+# Meant for "Require workflows to pass before merging" (like warden.yml).
+# Per-repository opt-out: Actions variable SHARED_CI=off. See the README.
 
 on:
   pull_request:
@@ -10,16 +10,17 @@ on:
   merge_group:
 
 concurrency:
-  group: commune-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  detecter:
-    name: détecter
-    if: vars.CI_COMMUNE != 'off'
+  detect:
+    name: detect
+    # CI_COMMUNE is the former name of SHARED_CI, still honored.
+    if: vars.SHARED_CI != 'off' && vars.CI_COMMUNE != 'off'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -54,10 +55,10 @@ jobs:
           elif has '*.tf'; then flavor=terraform
           fi
           script() { [ -f package.json ] && jq -e --arg s "$1" '.scripts[$s] // empty | select(test("no test specified")|not)' package.json >/dev/null 2>&1 && echo true || echo false; }
-          # Base PostgreSQL de test : script `test:all` (convention) ou variable Actions CI_POSTGRES=true.
+          # Test PostgreSQL database: `test:all` script (convention) or Actions variable CI_POSTGRES=true.
           node_db=false
           if [ "$(script test:all)" = true ] || [ "$CI_POSTGRES" = true ]; then node_db=true; fi
-          # Version de Node : majeure de `engines.node` (ex. ">=26" donne 26), sinon la LTS.
+          # Node version: major of `engines.node` (">=26" gives 26), otherwise LTS.
           node_version=$( [ -f package.json ] && jq -r '(.engines.node // "") | capture("(?<v>[0-9]+)").v // "lts/*"' package.json 2>/dev/null || echo 'lts/*')
           [ -n "$node_version" ] || node_version='lts/*'
           {
@@ -74,8 +75,8 @@ jobs:
           } | tee -a "$GITHUB_OUTPUT"
 
   lint:
-    name: MegaLinter (${{ needs.detecter.outputs.flavor }})
-    needs: detecter
+    name: MegaLinter (${{ needs.detect.outputs.flavor }})
+    needs: detect
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -85,17 +86,17 @@ jobs:
           fetch-depth: 0
       - name: MegaLinter
         env:
-          FLAVOR: ${{ needs.detecter.outputs.flavor }}
+          FLAVOR: ${{ needs.detect.outputs.flavor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           image="ghcr.io/oxsecurity/megalinter:v10.2.0"
           [ "$FLAVOR" = all ] || image="ghcr.io/oxsecurity/megalinter-$FLAVOR:v10.2.0"
-          # Un `.mega-linter.yml` dans le dépôt fait foi : on ne passe alors aucun réglage par défaut
-          # (une variable d'environnement l'emporterait sur le fichier).
+          # A `.mega-linter.yml` in the repository wins: no default settings are passed then
+          # (an environment variable would override the file).
           if [ -f .mega-linter.yml ] || [ -f .mega-linter.yaml ]; then
             defaults="-e APPLY_FIXES=none"
           else
-            # zizmor tourne déjà hors ligne dans le job dédié (en ligne, il échoue en 401).
+            # zizmor already runs offline in its own job (online, it fails with a 401).
           defaults="-e VALIDATE_ALL_CODEBASE=false -e DISABLE=SPELL,COPYPASTE -e DISABLE_LINTERS=REPOSITORY_GRYPE,REPOSITORY_KICS,ACTION_ZIZMOR"
           fi
           # shellcheck disable=SC2086
@@ -113,7 +114,7 @@ jobs:
 
   secrets:
     name: gitleaks
-    needs: detecter
+    needs: detect
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -125,8 +126,8 @@ jobs:
 
   workflows:
     name: zizmor + actionlint
-    needs: detecter
-    if: needs.detecter.outputs.workflows == 'true'
+    needs: detect
+    if: needs.detect.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -137,8 +138,8 @@ jobs:
       - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color
 
   dependances:
-    name: revue des dépendances
-    needs: detecter
+    name: dependency review
+    needs: detect
     if: github.event_name == 'pull_request' && (github.event.repository.private == false || vars.DEPENDENCY_REVIEW == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -146,26 +147,26 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Graphe de dépendances activé ?
-        id: graphe
+      - name: Is the dependency graph enabled?
+        id: graph
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" >/dev/null 2>&1; then
-            echo "actif=true" >> "$GITHUB_OUTPUT"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Graphe de dépendances désactivé : revue des dépendances ignorée."
-            echo "actif=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Dependency graph disabled: dependency review skipped."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        if: steps.graphe.outputs.actif == 'true'
+        if: steps.graph.outputs.enabled == 'true'
         with:
           fail-on-severity: high
 
   trivy:
     name: Trivy
-    needs: detecter
-    if: needs.detecter.outputs.docker == 'true'
+    needs: detect
+    if: needs.detect.outputs.docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -181,8 +182,8 @@ jobs:
 
   tests-node:
     name: tests (Node)
-    needs: detecter
-    if: needs.detecter.outputs.node_test == 'true' && needs.detecter.outputs.node_db != 'true'
+    needs: detect
+    if: needs.detect.outputs.node_test == 'true' && needs.detect.outputs.node_db != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -191,7 +192,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: ${{ needs.detecter.outputs.node_version }}
+          node-version: ${{ needs.detect.outputs.node_version }}
           cache: npm
       - run: npm ci
       - name: typecheck, tests, build
@@ -203,8 +204,8 @@ jobs:
 
   tests-node-db:
     name: tests (Node + PostgreSQL)
-    needs: detecter
-    if: needs.detecter.outputs.node_test == 'true' && needs.detecter.outputs.node_db == 'true'
+    needs: detect
+    if: needs.detect.outputs.node_test == 'true' && needs.detect.outputs.node_db == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -220,17 +221,17 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres # DevSkim: ignore DS162092 (base de test du runner)
+      TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres # DevSkim: ignore DS162092 (runner test database)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: ${{ needs.detecter.outputs.node_version }}
+          node-version: ${{ needs.detect.outputs.node_version }}
           cache: npm
       - run: npm ci
-      - name: typecheck, tests (base comprise), build
+      - name: typecheck, tests (with database), build
         run: |
           has_script() { jq -e --arg s "$1" '.scripts[$s]' package.json >/dev/null 2>&1; }
           if has_script typecheck; then npm run typecheck; fi
@@ -239,8 +240,8 @@ jobs:
 
   e2e-node:
     name: e2e (Chromium)
-    needs: detecter
-    if: needs.detecter.outputs.node_e2e == 'true'
+    needs: detect
+    if: needs.detect.outputs.node_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -249,7 +250,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: ${{ needs.detecter.outputs.node_version }}
+          node-version: ${{ needs.detect.outputs.node_version }}
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
@@ -268,8 +269,8 @@ jobs:
 
   tests-python:
     name: tests (Python)
-    needs: detecter
-    if: needs.detecter.outputs.python_test == 'true'
+    needs: detect
+    if: needs.detect.outputs.python_test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -286,8 +287,8 @@ jobs:
 
   tests-go:
     name: tests (Go)
-    needs: detecter
-    if: needs.detecter.outputs.go_test == 'true'
+    needs: detect
+    if: needs.detect.outputs.go_test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -301,8 +302,8 @@ jobs:
 
   tests-rust:
     name: tests (Rust)
-    needs: detecter
-    if: needs.detecter.outputs.rust_test == 'true'
+    needs: detect
+    if: needs.detect.outputs.rust_test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

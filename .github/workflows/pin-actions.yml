@@ -1,8 +1,8 @@
-name: Épingler les actions
+name: Pin actions
 
-# À lancer à la main : résout chaque action référencée par un tag (owner/repo@tag)
-# en empreinte de commit et affiche la correspondance dans le journal et le résumé.
-# GITHUB_TOKEN ne peut pas modifier des workflows : l'application se fait par commit.
+# Run manually: resolves every action referenced by a tag (owner/repo@tag) to its
+# commit SHA and prints the mapping in the log and the job summary.
+# GITHUB_TOKEN cannot edit workflows: apply the SHAs with a commit.
 
 on:
   workflow_dispatch:
@@ -11,14 +11,14 @@ permissions:
   contents: read
 
 jobs:
-  resoudre:
+  resolve:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Résoudre les tags
+      - name: Resolve tags
         run: |
           set -euo pipefail
           grep -rhoE 'uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@ ]+)?@[^ #]+' .github/workflows \
@@ -29,6 +29,6 @@ jobs:
               out=$(git ls-remote "$url" "refs/tags/$tag" "refs/tags/$tag^{}")
               sha=$(awk '/\^\{\}$/ {print $1; exit}' <<<"$out")
               [ -n "$sha" ] || sha=$(awk 'NR==1 {print $1}' <<<"$out")
-              [ -n "$sha" ] || { echo "::error::tag introuvable : $ref"; git ls-remote --tags --refs "$url" | awk '{sub("refs/tags/","",$2); print $2}' | sort -V | tail -8 | sed 's/^/  disponible : /'; continue; }
+              [ -n "$sha" ] || { echo "::error::tag not found: $ref"; git ls-remote --tags --refs "$url" | awk '{sub("refs/tags/","",$2); print $2}' | sort -V | tail -8 | sed 's/^/  available: /'; continue; }
               echo "$ref $sha" | tee -a "$GITHUB_STEP_SUMMARY"
             done
