@@ -26,6 +26,8 @@ jobs:
       flavor: ${{ steps.d.outputs.flavor }}
       node_test: ${{ steps.d.outputs.node_test }}
       node_e2e: ${{ steps.d.outputs.node_e2e }}
+      node_db: ${{ steps.d.outputs.node_db }}
+      node_version: ${{ steps.d.outputs.node_version }}
       python_test: ${{ steps.d.outputs.python_test }}
       go_test: ${{ steps.d.outputs.go_test }}
       rust_test: ${{ steps.d.outputs.rust_test }}
@@ -36,6 +38,8 @@ jobs:
         with:
           persist-credentials: false
       - id: d
+        env:
+          CI_POSTGRES: ${{ vars.CI_POSTGRES }}
         run: |
           has() { [ -n "$(git ls-files "$@" | head -1)" ]; }
           flavor=all
@@ -50,10 +54,18 @@ jobs:
           elif has '*.tf'; then flavor=terraform
           fi
           script() { [ -f package.json ] && jq -e --arg s "$1" '.scripts[$s] // empty | select(test("no test specified")|not)' package.json >/dev/null 2>&1 && echo true || echo false; }
+          # Base PostgreSQL de test : script `test:all` (convention) ou variable Actions CI_POSTGRES=true.
+          node_db=false
+          if [ "$(script test:all)" = true ] || [ "$CI_POSTGRES" = true ]; then node_db=true; fi
+          # Version de Node : majeure de `engines.node` (ex. ">=26" donne 26), sinon la LTS.
+          node_version=$( [ -f package.json ] && jq -r '(.engines.node // "") | capture("(?<v>[0-9]+)").v // "lts/*"' package.json 2>/dev/null || echo 'lts/*')
+          [ -n "$node_version" ] || node_version='lts/*'
           {
             echo "flavor=$flavor"
             echo "node_test=$(script test)"
             echo "node_e2e=$(script e2e)"
+            echo "node_db=$node_db"
+            echo "node_version=$node_version"
             echo "python_test=$( (has 'tests/*.py' 'test_*.py' '*_test.py') && echo true || echo false)"
             echo "go_test=$( (has '*_test.go') && echo true || echo false)"
             echo "rust_test=$( (has 'Cargo.toml') && echo true || echo false)"
@@ -74,13 +86,29 @@ jobs:
       - name: MegaLinter
         env:
           FLAVOR: ${{ needs.detecter.outputs.flavor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image="oxsecurity/megalinter:v8"
-          [ "$FLAVOR" = all ] || image="oxsecurity/megalinter-$FLAVOR:v8"
-          docker run --rm -v "$PWD:/tmp/lint" -e DEFAULT_WORKSPACE=/tmp/lint \
-            -e VALIDATE_ALL_CODEBASE=false -e DEFAULT_BRANCH=main \
-            -e DISABLE=SPELL,COPYPASTE -e DISABLE_LINTERS=REPOSITORY_GRYPE,REPOSITORY_KICS \
-            "$image"
+          image="oxsecurity/megalinter:v10.2.0"
+          [ "$FLAVOR" = all ] || image="oxsecurity/megalinter-$FLAVOR:v10.2.0"
+          # Un `.mega-linter.yml` dans le dépôt fait foi : on ne passe alors aucun réglage par défaut
+          # (une variable d'environnement l'emporterait sur le fichier).
+          if [ -f .mega-linter.yml ] || [ -f .mega-linter.yaml ]; then
+            defaults="-e APPLY_FIXES=none"
+          else
+            defaults="-e VALIDATE_ALL_CODEBASE=false -e DISABLE=SPELL,COPYPASTE -e DISABLE_LINTERS=REPOSITORY_GRYPE,REPOSITORY_KICS"
+          fi
+          # shellcheck disable=SC2086
+          docker run --rm -v "$PWD:/tmp/lint" -e DEFAULT_WORKSPACE=/tmp/lint -e DEFAULT_BRANCH=main \
+            -e GITHUB_TOKEN $defaults "$image"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: megalinter-reports
+          path: |
+            megalinter-reports
+            mega-linter.log
+          retention-days: 7
+          if-no-files-found: ignore
 
   secrets:
     name: gitleaks
@@ -153,7 +181,7 @@ jobs:
   tests-node:
     name: tests (Node)
     needs: detecter
-    if: needs.detecter.outputs.node_test == 'true'
+    if: needs.detecter.outputs.node_test == 'true' && needs.detecter.outputs.node_db != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -162,14 +190,80 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: lts/*
+          node-version: ${{ needs.detecter.outputs.node_version }}
+          cache: npm
       - run: npm ci
-      - run: npm test
-      - name: e2e
-        if: needs.detecter.outputs.node_e2e == 'true'
+      - name: typecheck, tests, build
         run: |
-          npx --no-install playwright install --with-deps chromium || true
-          npm run e2e -- --trace off
+          has_script() { jq -e --arg s "$1" '.scripts[$s]' package.json >/dev/null 2>&1; }
+          if has_script typecheck; then npm run typecheck; fi
+          npm test
+          if has_script build; then npm run build; fi
+
+  tests-node-db:
+    name: tests (Node + PostgreSQL)
+    needs: detecter
+    if: needs.detecter.outputs.node_test == 'true' && needs.detecter.outputs.node_db == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ needs.detecter.outputs.node_version }}
+          cache: npm
+      - run: npm ci
+      - name: typecheck, tests (base comprise), build
+        run: |
+          has_script() { jq -e --arg s "$1" '.scripts[$s]' package.json >/dev/null 2>&1; }
+          if has_script typecheck; then npm run typecheck; fi
+          if has_script test:all; then npm run test:all; else npm test; fi
+          if has_script build; then npm run build; fi
+
+  e2e-node:
+    name: e2e (Chromium)
+    needs: detecter
+    if: needs.detecter.outputs.node_e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ needs.detecter.outputs.node_version }}
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e -- --trace off
+        env:
+          E2E_BROWSERS: chromium
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e-test-results
+          path: |
+            test-results
+            */test-results
+          retention-days: 7
+          if-no-files-found: ignore
 
   tests-python:
     name: tests (Python)
