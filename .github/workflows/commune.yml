@@ -128,7 +128,7 @@ jobs:
             echo "::warning::Graphe de dépendances désactivé : revue des dépendances ignorée."
             echo "actif=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/dependency-review-action@v4
+      - uses: actions/dependency-review-action@v5.0.1
         if: steps.graphe.outputs.actif == 'true'
         with:
           fail-on-severity: high
@@ -143,7 +143,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scanners: misconfig,secret,vuln
