@@ -30,7 +30,7 @@ Le dépôt `shared-workflows` doit autoriser l'accès à ses workflows depuis l'
 
 ## `commune.yml` : la CI commune
 
-Détecte le type de projet et ne lance que ce qui s'applique : MegaLinter (saveur adaptée), tests et e2e seulement s'ils existent, gitleaks, zizmor + actionlint (si le dépôt a des workflows), revue des dépendances (dépôt public, ou variable `DEPENDENCY_REVIEW=true`), Trivy (si Dockerfile). CodeQL reste en « default setup ».
+Détecte le type de projet et ne lance que ce qui s'applique : MegaLinter (saveur adaptée), sans correcteur orthographique (SPELL), copier-coller, grype ni kics (Trivy couvre les vulnérabilités ; le projet peut réactiver via son `.mega-linter.yml`), tests et e2e seulement s'ils existent, gitleaks, zizmor + actionlint (si le dépôt a des workflows), revue des dépendances (dépôt public, ou variable `DEPENDENCY_REVIEW=true`), Trivy (si Dockerfile). CodeQL reste en « default setup ».
 
 Ajout au ruleset : comme le gardien, avec le chemin `.github/workflows/commune.yml`.
 Désactiver sur un dépôt : variable Actions `CI_COMMUNE=off` (ou l'exclure du ruleset). Steam Promo Tracker garde sa propre CI.

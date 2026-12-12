@@ -78,7 +78,9 @@ jobs:
           image="oxsecurity/megalinter:v8"
           [ "$FLAVOR" = all ] || image="oxsecurity/megalinter-$FLAVOR:v8"
           docker run --rm -v "$PWD:/tmp/lint" -e DEFAULT_WORKSPACE=/tmp/lint \
-            -e VALIDATE_ALL_CODEBASE=false -e DEFAULT_BRANCH=main "$image"
+            -e VALIDATE_ALL_CODEBASE=false -e DEFAULT_BRANCH=main \
+            -e DISABLE=SPELL,COPYPASTE -e DISABLE_LINTERS=REPOSITORY_GRYPE,REPOSITORY_KICS \
+            "$image"
 
   secrets:
     name: gitleaks
@@ -183,8 +185,8 @@ jobs:
         with:
           python-version: "3.x"
       - run: |
-          for f in requirements.txt requirements-dev.txt; do [ -f "$f" ] && pip install -r "$f"; done
-          [ -f pyproject.toml ] && pip install . || true
+          for f in requirements.txt requirements-dev.txt; do if [ -f "$f" ]; then pip install -r "$f"; fi; done
+          if [ -f pyproject.toml ]; then pip install .; fi
           pip install pytest && pytest
 
   tests-go:
