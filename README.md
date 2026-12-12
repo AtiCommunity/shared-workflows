@@ -57,3 +57,9 @@ Details per project type:
 `workflow_call` workflow: release-please with the calling repository's `release-please-config.json` and `.release-please-manifest.json` (inputs `config-file` and `manifest-file` to change them).
 Example call at the top of the file; the caller must grant `contents: write` and `pull-requests: write`, and the repository must allow "Allow GitHub Actions to create and approve pull requests". Reference it by commit SHA (zizmor).
 The `shared-workflows` repository must allow access to its workflows from the organization (Settings → Actions → General → Access).
+
+## License
+
+Copyright (C) 2026 AtiCommunity.
+
+This project is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (`AGPL-3.0-or-later`).
