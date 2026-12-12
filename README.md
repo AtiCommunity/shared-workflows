@@ -27,3 +27,12 @@ Le dépôt `shared-workflows` doit autoriser l'accès à ses workflows depuis l'
 
 - Le gardien ne remplace pas les vérifications : il ne fait que les attendre. Un projet sans aucune CI passe (seul le délai de 60 s s'applique).
 - Pour une vérification lancée plus de 60 s après le gardien, elle peut être ratée ; l'allonger via `GRACE` si besoin.
+
+## `commune.yml` : la CI commune
+
+Détecte le type de projet et ne lance que ce qui s'applique : MegaLinter (saveur adaptée), sans correcteur orthographique (SPELL), copier-coller, grype ni kics (Trivy couvre les vulnérabilités ; le projet peut réactiver via son `.mega-linter.yml`), tests et e2e seulement s'ils existent, gitleaks, zizmor + actionlint (si le dépôt a des workflows), revue des dépendances (dépôt public, ou variable `DEPENDENCY_REVIEW=true`), Trivy (si Dockerfile). CodeQL reste en « default setup ».
+
+Ajout au ruleset : comme le gardien, avec le chemin `.github/workflows/commune.yml`.
+Désactiver sur un dépôt : variable Actions `CI_COMMUNE=off` (ou l'exclure du ruleset). Steam Promo Tracker garde sa propre CI.
+
+Les actions sont en tags pour l'instant : lancer le workflow `Épingler les actions` pour les remplacer par des empreintes.
