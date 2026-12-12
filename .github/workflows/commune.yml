@@ -115,7 +115,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Graphe de dépendances activé ?
+        id: graphe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" >/dev/null 2>&1; then
+            echo "actif=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Graphe de dépendances désactivé : revue des dépendances ignorée."
+            echo "actif=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/dependency-review-action@v4
+        if: steps.graphe.outputs.actif == 'true'
         with:
           fail-on-severity: high
 
