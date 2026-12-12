@@ -35,4 +35,4 @@ Détecte le type de projet et ne lance que ce qui s'applique : MegaLinter (saveu
 Ajout au ruleset : comme le gardien, avec le chemin `.github/workflows/commune.yml`.
 Désactiver sur un dépôt : variable Actions `CI_COMMUNE=off` (ou l'exclure du ruleset). Steam Promo Tracker garde sa propre CI.
 
-Les actions sont en tags pour l'instant : lancer le workflow `Épingler les actions` pour les remplacer par des empreintes.
+Les actions sont en tags pour l'instant : lancer le workflow `Épingler les actions` : il affiche l’empreinte de chaque tag, à reporter dans les fichiers.
