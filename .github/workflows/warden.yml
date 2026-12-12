@@ -28,7 +28,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          # Guard checks that must not wait on each other: itself, and "gardien", its former
+          # name, still run from the ruleset until it points to warden.yml.
           SELF: warden
+          LEGACY: gardien
           # Grace period: gives checks started after the warden (CodeQL, etc.)
           # time to show up before concluding.
           GRACE: "60"
@@ -39,7 +42,7 @@ jobs:
           start=$(date +%s)
           while true; do
             runs=$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
-              --jq '.check_runs[] | {name, status, conclusion}' | jq -s --arg self "$SELF" 'map(select(.name != $self))')
+              --jq '.check_runs[] | {name, status, conclusion}' | jq -s --arg self "$SELF" --arg legacy "$LEGACY" 'map(select(.name != $self and .name != $legacy))')
             sts=$(gh api --paginate "repos/$REPO/commits/$SHA/status?per_page=100" \
               --jq '.statuses[] | {name: .context, status: (if .state == "pending" then "in_progress" else "completed" end), conclusion: .state}' | jq -s '.')
             all=$(jq -n --argjson a "$runs" --argjson b "$sts" '$a + $b')
