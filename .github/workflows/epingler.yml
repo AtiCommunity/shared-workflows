@@ -1,34 +1,32 @@
 name: Épingler les actions
 
-# À lancer à la main : remplace les versions d'actions (tags) par leur empreinte
-# et propose le changement dans une PR.
+# À lancer à la main : résout chaque action référencée par un tag (owner/repo@tag)
+# en empreinte de commit et affiche la correspondance dans le journal et le résumé.
+# GITHUB_TOKEN ne peut pas modifier des workflows : l'application se fait par commit.
 
 on:
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  pinact:
+  resoudre:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
     steps:
       - uses: actions/checkout@v4
-      - uses: suzuki-shunsuke/pinact-action@v1
         with:
-          skip_push: "true"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-      - name: Ouvrir la PR
+          persist-credentials: false
+      - name: Résoudre les tags
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git diff --quiet && { echo "Rien à épingler."; exit 0; }
-          b="ci/epingler-$(date +%s)"
-          git config user.name "github-actions"; git config user.email "actions@users.noreply.github.com"
-          git switch -c "$b"; git commit -qam "ci: épingler les actions par empreinte"
-          git push -q origin "$b"
-          gh pr create --draft --title "ci: épingler les actions par empreinte" --body "Généré par pinact."
+          set -euo pipefail
+          grep -rhoE 'uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@ ]+)?@[^ #]+' .github/workflows \
+            | sed 's/^uses: //' | sort -u | while read -r ref; do
+              repo=${ref%%@*}; tag=${ref##*@}
+              case "$tag" in [0-9a-f]*) [ ${#tag} -eq 40 ] && continue ;; esac
+              sha=$(gh api "repos/$(cut -d/ -f1,2 <<<"$repo")/commits/$tag" --jq .sha)
+              echo "$ref $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+            done
