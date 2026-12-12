@@ -19,14 +19,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Résoudre les tags
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           grep -rhoE 'uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@ ]+)?@[^ #]+' .github/workflows \
             | sed 's/^uses: //' | sort -u | while read -r ref; do
               repo=${ref%%@*}; tag=${ref##*@}
               case "$tag" in [0-9a-f]*) [ ${#tag} -eq 40 ] && continue ;; esac
-              sha=$(gh api "repos/$(cut -d/ -f1,2 <<<"$repo")/commits/$tag" --jq .sha)
+              url="https://github.com/$(cut -d/ -f1,2 <<<"$repo")"
+              out=$(git ls-remote "$url" "refs/tags/$tag" "refs/tags/$tag^{}")
+              sha=$(awk '/\^\{\}$/ {print $1; exit}' <<<"$out")
+              [ -n "$sha" ] || sha=$(awk 'NR==1 {print $1}' <<<"$out")
+              [ -n "$sha" ] || { echo "::error::tag introuvable : $ref"; continue; }
               echo "$ref $sha" | tee -a "$GITHUB_STEP_SUMMARY"
             done
