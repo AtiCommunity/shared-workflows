@@ -41,8 +41,13 @@ jobs:
           set -euo pipefail
           start=$(date +%s)
           while true; do
-            runs=$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
-              --jq '.check_runs[] | {name, status, conclusion}' | jq -s --arg self "$SELF" --arg legacy "$LEGACY" 'map(select(.name != $self and .name != $legacy))')
+            # Keep only the latest run of each check (same name, same app): a run cancelled by
+            # a newer push, a concurrency group or a re-run must not count as a failure.
+            runs=$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100&filter=all" \
+              --jq '.check_runs[] | {id, name, app: .app.slug, status, conclusion}' \
+              | jq -s --arg self "$SELF" --arg legacy "$LEGACY" '
+                  map(select((.name | ascii_downcase) as $n | $n != $self and $n != $legacy))
+                  | group_by([.app, .name]) | map(max_by(.id))')
             sts=$(gh api --paginate "repos/$REPO/commits/$SHA/status?per_page=100" \
               --jq '.statuses[] | {name: .context, status: (if .state == "pending" then "in_progress" else "completed" end), conclusion: .state}' | jq -s '.')
             all=$(jq -n --argjson a "$runs" --argjson b "$sts" '$a + $b')
