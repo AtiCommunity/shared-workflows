@@ -1,8 +1,10 @@
 name: Warden
 
-# Warden: waits for every other check on the commit to finish and fails if any of them
-# fails. Meant for "Require workflows to pass before merging" (organization ruleset);
-# see the repository README. No list of check names to maintain.
+# Warden: waits for every other workflow run and check on the commit to finish and fails
+# if any of them fails. Meant for "Require workflows to pass before merging" (organization
+# ruleset); see the repository README. No list of check names to maintain, no grace delay:
+# GitHub creates every workflow run of the event (CodeQL default setup included) before
+# the Warden starts, so the set to wait for is known from the first poll.
 
 on:
   pull_request:
@@ -14,6 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  actions: read
   checks: read
   statuses: read
 
@@ -23,46 +26,60 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Wait for the other checks
+      - name: Wait for the other workflows and checks
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          # Guard checks that must not wait on each other: itself, and "gardien", its former
-          # name, still run from the ruleset until it points to warden.yml.
-          SELF: warden
-          LEGACY: gardien
-          # Grace period: gives checks started after the warden (CodeQL, etc.)
-          # time to show up before concluding.
-          GRACE: "60"
+          RUN_ID: ${{ github.run_id }}
+          # Workflow and job names that must not wait on each other: the Warden itself, and
+          # "gardien", its former name, still run from the ruleset until it points to warden.yml.
+          IGNORE: '["warden","gardien"]'
+          # Safety net only: gives up if something never finishes.
           MAX_WAIT: "2400"
-          INTERVAL: "15"
+          INTERVAL: "10"
         run: |
           set -euo pipefail
           start=$(date +%s)
           while true; do
-            runs=$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
-              --jq '.check_runs[] | {name, status, conclusion}' | jq -s --arg self "$SELF" --arg legacy "$LEGACY" 'map(select(.name != $self and .name != $legacy))')
-            sts=$(gh api --paginate "repos/$REPO/commits/$SHA/status?per_page=100" \
-              --jq '.statuses[] | {name: .context, status: (if .state == "pending" then "in_progress" else "completed" end), conclusion: .state}' | jq -s '.')
-            all=$(jq -n --argjson a "$runs" --argjson b "$sts" '$a + $b')
-            total=$(jq 'length' <<<"$all")
-            failed=$(jq -r '[.[] | select(.status == "completed" and (.conclusion | IN("success","skipped","neutral") | not)) | "\(.name): \(.conclusion)"] | join("\n")' <<<"$all")
+            # 1. Workflow runs of the commit (any event: pull_request, CodeQL "dynamic", etc.).
+            #    They all exist before the Warden starts. Only the latest run of each workflow
+            #    counts: one cancelled by a newer push or replaced by a re-run is ignored.
+            wf=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+              --jq '.workflow_runs[] | {id, name, path, event, status, conclusion, url: .html_url}' \
+              | jq -s --argjson ignore "$IGNORE" --argjson me "$RUN_ID" '
+                  map(select(.id != $me and ((.name | ascii_downcase) | IN($ignore[]) | not)))
+                  | group_by([.path, .event]) | map(max_by(.id))')
+            # 2. Checks from other apps (CodeQL results, external services) and commit statuses.
+            #    GitHub Actions jobs are already covered by their workflow run.
+            ext=$(gh api "repos/$REPO/commits/$SHA/check-runs?filter=all&per_page=100" \
+              --jq '.check_runs[] | select(.app.slug != "github-actions") | {id, name, app: .app.slug, status, conclusion, url: .details_url}' \
+              | jq -s 'group_by([.app, .name]) | map(max_by(.id))')
+            sts=$(gh api "repos/$REPO/commits/$SHA/status?per_page=100" \
+              --jq '.statuses[] | {name: .context, status: (if .state == "pending" then "in_progress" else "completed" end), conclusion: .state, url: .target_url}' | jq -s '.')
+            all=$(jq -n --argjson a "$wf" --argjson b "$ext" --argjson c "$sts" '$a + $b + $c')
+            failed=$(jq -r '[.[] | select(.status == "completed" and (.conclusion | IN("success","skipped","neutral") | not)) | "\(.name): \(.conclusion) \(.url // "")"] | join("\n")' <<<"$all")
             pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$all")
+            # CodeQL default setup posts its "CodeQL" result check while analysing; wait for it
+            # if a CodeQL run exists but the check is not there yet.
+            codeql=$(jq '[.[] | select(.path? // "" | startswith("dynamic/github-code-scanning/"))] | length' <<<"$wf")
+            result=$(jq '[.[] | select(.app == "github-advanced-security")] | length' <<<"$ext")
+            [ "$codeql" -gt 0 ] && [ "$result" -eq 0 ] && pending=$((pending + 1))
+            total=$(jq 'length' <<<"$all")
             elapsed=$(( $(date +%s) - start ))
             if [ -n "$failed" ]; then
-              echo "::error::Failed checks:"
+              echo "::error::Failed:"
               echo "$failed"
               exit 1
             fi
-            if [ "$pending" -eq 0 ] && [ "$elapsed" -ge "$GRACE" ]; then
-              echo "$total check(s) completed, none failed."
+            if [ "$pending" -eq 0 ]; then
+              echo "$total workflow(s) and check(s) completed, none failed."
               exit 0
             fi
             if [ "$elapsed" -ge "$MAX_WAIT" ]; then
-              echo "::error::Timed out: $pending check(s) still running."
+              echo "::error::Timed out: $pending still running."
               exit 1
             fi
-            echo "[${elapsed}s] $total check(s), $pending running..."
+            echo "[${elapsed}s] $total workflow(s) and check(s), $pending running..."
             sleep "$INTERVAL"
           done
