@@ -95,7 +95,8 @@ jobs:
           if [ -f .mega-linter.yml ] || [ -f .mega-linter.yaml ]; then
             defaults="-e APPLY_FIXES=none"
           else
-            defaults="-e VALIDATE_ALL_CODEBASE=false -e DISABLE=SPELL,COPYPASTE -e DISABLE_LINTERS=REPOSITORY_GRYPE,REPOSITORY_KICS"
+            # zizmor tourne déjà hors ligne dans le job dédié (en ligne, il échoue en 401).
+          defaults="-e VALIDATE_ALL_CODEBASE=false -e DISABLE=SPELL,COPYPASTE -e DISABLE_LINTERS=REPOSITORY_GRYPE,REPOSITORY_KICS,ACTION_ZIZMOR"
           fi
           # shellcheck disable=SC2086
           docker run --rm -v "$PWD:/tmp/lint" -e DEFAULT_WORKSPACE=/tmp/lint -e DEFAULT_BRANCH=main \
@@ -219,7 +220,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     env:
-      TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres
+      TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres # DevSkim: ignore DS162092 (base de test du runner)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
