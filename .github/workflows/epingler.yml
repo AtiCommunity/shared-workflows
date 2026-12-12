@@ -1,0 +1,34 @@
+name: Épingler les actions
+
+# À lancer à la main : remplace les versions d'actions (tags) par leur empreinte
+# et propose le changement dans une PR.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pinact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: suzuki-shunsuke/pinact-action@v1
+        with:
+          skip_push: "true"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Ouvrir la PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet && { echo "Rien à épingler."; exit 0; }
+          b="ci/epingler-$(date +%s)"
+          git config user.name "github-actions"; git config user.email "actions@users.noreply.github.com"
+          git switch -c "$b"; git commit -qam "ci: épingler les actions par empreinte"
+          git push -q origin "$b"
+          gh pr create --draft --title "ci: épingler les actions par empreinte" --body "Généré par pinact."

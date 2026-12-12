@@ -1,0 +1,203 @@
+name: CI commune
+
+# CI commune de l'organisation : détecte le type de projet et ne lance que ce qui s'applique.
+# Prévue pour « Require workflows to pass before merging » (comme gardien.yml).
+# Désactivation par dépôt : variable Actions CI_COMMUNE=off. Voir le README.
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+
+concurrency:
+  group: commune-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  detecter:
+    name: détecter
+    if: vars.CI_COMMUNE != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      flavor: ${{ steps.d.outputs.flavor }}
+      node_test: ${{ steps.d.outputs.node_test }}
+      node_e2e: ${{ steps.d.outputs.node_e2e }}
+      python_test: ${{ steps.d.outputs.python_test }}
+      go_test: ${{ steps.d.outputs.go_test }}
+      rust_test: ${{ steps.d.outputs.rust_test }}
+      docker: ${{ steps.d.outputs.docker }}
+      workflows: ${{ steps.d.outputs.workflows }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: d
+        run: |
+          has() { [ -n "$(git ls-files "$@" | head -1)" ]; }
+          flavor=all
+          if has 'package.json' '*/package.json'; then flavor=javascript
+          elif has '*.py' 'pyproject.toml' 'requirements*.txt'; then flavor=python
+          elif has 'go.mod' '*/go.mod'; then flavor=go
+          elif has 'Cargo.toml' '*/Cargo.toml'; then flavor=rust
+          elif has 'pom.xml' 'build.gradle*'; then flavor=java
+          elif has 'composer.json'; then flavor=php
+          elif has 'Gemfile'; then flavor=ruby
+          elif has '*.csproj' '*.sln'; then flavor=dotnet
+          elif has '*.tf'; then flavor=terraform
+          fi
+          script() { [ -f package.json ] && jq -e --arg s "$1" '.scripts[$s] // empty | select(test("no test specified")|not)' package.json >/dev/null 2>&1 && echo true || echo false; }
+          {
+            echo "flavor=$flavor"
+            echo "node_test=$(script test)"
+            echo "node_e2e=$(script e2e)"
+            echo "python_test=$( (has 'tests/*.py' 'test_*.py' '*_test.py') && echo true || echo false)"
+            echo "go_test=$( (has '*_test.go') && echo true || echo false)"
+            echo "rust_test=$( (has 'Cargo.toml') && echo true || echo false)"
+            echo "docker=$( (has 'Dockerfile' '*/Dockerfile' '*.Dockerfile') && echo true || echo false)"
+            echo "workflows=$( (has '.github/workflows/*.yml' '.github/workflows/*.yaml') && echo true || echo false)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  lint:
+    name: MegaLinter (${{ needs.detecter.outputs.flavor }})
+    needs: detecter
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: MegaLinter
+        env:
+          FLAVOR: ${{ needs.detecter.outputs.flavor }}
+        run: |
+          image="oxsecurity/megalinter:v8"
+          [ "$FLAVOR" = all ] || image="oxsecurity/megalinter-$FLAVOR:v8"
+          docker run --rm -v "$PWD:/tmp/lint" -e DEFAULT_WORKSPACE=/tmp/lint \
+            -e VALIDATE_ALL_CODEBASE=false -e DEFAULT_BRANCH=main "$image"
+
+  secrets:
+    name: gitleaks
+    needs: detecter
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest detect --source /repo --redact --no-banner
+
+  workflows:
+    name: zizmor + actionlint
+    needs: detecter
+    if: needs.detecter.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pipx run zizmor --offline .github/workflows
+      - run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color
+
+  dependances:
+    name: revue des dépendances
+    needs: detecter
+    if: github.event_name == 'pull_request' && (github.event.repository.private == false || vars.DEPENDENCY_REVIEW == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  trivy:
+    name: Trivy
+    needs: detecter
+    if: needs.detecter.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scanners: misconfig,secret,vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  tests-node:
+    name: tests (Node)
+    needs: detecter
+    if: needs.detecter.outputs.node_test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - run: npm ci
+      - run: npm test
+      - name: e2e
+        if: needs.detecter.outputs.node_e2e == 'true'
+        run: |
+          npx --no-install playwright install --with-deps chromium || true
+          npm run e2e -- --trace off
+
+  tests-python:
+    name: tests (Python)
+    needs: detecter
+    if: needs.detecter.outputs.python_test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: |
+          for f in requirements.txt requirements-dev.txt; do [ -f "$f" ] && pip install -r "$f"; done
+          [ -f pyproject.toml ] && pip install . || true
+          pip install pytest && pytest
+
+  tests-go:
+    name: tests (Go)
+    needs: detecter
+    if: needs.detecter.outputs.go_test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go test ./...
+
+  tests-rust:
+    name: tests (Rust)
+    needs: detecter
+    if: needs.detecter.outputs.rust_test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
