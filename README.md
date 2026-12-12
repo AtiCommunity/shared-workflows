@@ -4,10 +4,11 @@ Shared workflows of the AtiCommunity organization.
 
 ## `warden.yml`: the Warden
 
-Waits for **every other check** on the commit (check runs and statuses) to finish, and fails if any of them fails. No list of names to maintain: it adapts to each project (tests, e2e, CodeQL, MegaLinter… only if they exist).
+Waits for **every other workflow run and check** on the commit (workflow runs of any event, checks from other apps, statuses) to finish, and fails if any of them fails. No list of names to maintain: it adapts to each project (tests, e2e, CodeQL, MegaLinter… only if they exist).
 
-- It excludes itself, waits at least 60 s (so CodeQL can show up), and gives up after 40 min.
-- Minimal permissions (`checks: read`, `statuses: read`), no third-party action.
+- No fixed delay: GitHub creates every workflow run of the event, CodeQL default setup included, before the Warden starts, so the set to wait for is known at once. It also waits for the "CodeQL" result check when a CodeQL run exists.
+- Only the latest run of each workflow counts (a run cancelled by a newer push or a re-run is ignored). It excludes itself and gives up after 40 min.
+- Minimal permissions (`actions: read`, `checks: read`, `statuses: read`), no third-party action.
 
 ### Enable it on every repository
 
@@ -25,8 +26,8 @@ The `shared-workflows` repository must allow access to its workflows from the or
 
 ### Limits
 
-- The Warden does not replace checks: it only waits for them. A project without any CI passes (only the 60 s grace period applies).
-- A check started more than 60 s after the Warden may be missed; raise `GRACE` if needed.
+- The Warden does not replace checks: it only waits for them. A project without any CI passes at once.
+- A check posted late by an external app (not GitHub Actions) may be missed: make it a required status check in the ruleset if it matters.
 
 ## `ci.yml`: the CI
 
