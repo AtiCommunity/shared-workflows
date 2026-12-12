@@ -1,6 +1,6 @@
-name: CI commune
+name: CI
 
-# CI commune de l'organisation : détecte le type de projet et ne lance que ce qui s'applique.
+# CI de l'organisation : détecte le type de projet et ne lance que ce qui s'applique.
 # Prévue pour « Require workflows to pass before merging » (comme gardien.yml).
 # Désactivation par dépôt : variable Actions CI_COMMUNE=off. Voir le README.
 

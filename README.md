@@ -28,7 +28,7 @@ Le dépôt `shared-workflows` doit autoriser l'accès à ses workflows depuis l'
 - Le gardien ne remplace pas les vérifications : il ne fait que les attendre. Un projet sans aucune CI passe (seul le délai de 60 s s'applique).
 - Pour une vérification lancée plus de 60 s après le gardien, elle peut être ratée ; l'allonger via `GRACE` si besoin.
 
-## `commune.yml` : la CI commune
+## `commune.yml` : la CI
 
 Détecte le type de projet et ne lance que ce qui s'applique :
 
@@ -50,7 +50,7 @@ Détails par type de projet :
 - **Node** : version de `engines.node` (majeure), sinon LTS. `typecheck`, `test` et `build` sont lancés s'ils existent comme scripts à la racine du `package.json`.
 - **Base PostgreSQL 18 de test** : activée si le script `test:all` existe, ou si la variable Actions `CI_POSTGRES=true` est posée. Elle fournit `TEST_DATABASE_URL` et `test:all` remplace `test`.
 - **e2e** : si le script `e2e` existe (Chromium, `E2E_BROWSERS=chromium`, `--trace off`), en job séparé ; traces gardées 7 jours en cas d'échec.
-- **MegaLinter** : si le dépôt contient un `.mega-linter.yml`, il fait foi (aucun réglage par défaut n'est ajouté, tout le code est validé) ; sinon réglages par défaut de la commune. Rapports gardés 7 jours.
+- **MegaLinter** : si le dépôt contient un `.mega-linter.yml`, il fait foi (aucun réglage par défaut n'est ajouté, tout le code est validé) ; sinon réglages par défaut de la CI. Rapports gardés 7 jours.
 
 ## `release-please.yml` : versions et notes (réutilisable)
 
