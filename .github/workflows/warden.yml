@@ -44,15 +44,15 @@ jobs:
             # Keep only the latest run of each check (same name, same app): a run cancelled by
             # a newer push, a concurrency group or a re-run must not count as a failure.
             runs=$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100&filter=all" \
-              --jq '.check_runs[] | {id, name, app: .app.slug, status, conclusion}' \
+              --jq '.check_runs[] | {id, name, app: .app.slug, status, conclusion, url: .details_url}' \
               | jq -s --arg self "$SELF" --arg legacy "$LEGACY" '
                   map(select((.name | ascii_downcase) as $n | $n != $self and $n != $legacy))
                   | group_by([.app, .name]) | map(max_by(.id))')
             sts=$(gh api --paginate "repos/$REPO/commits/$SHA/status?per_page=100" \
-              --jq '.statuses[] | {name: .context, status: (if .state == "pending" then "in_progress" else "completed" end), conclusion: .state}' | jq -s '.')
+              --jq '.statuses[] | {name: .context, status: (if .state == "pending" then "in_progress" else "completed" end), conclusion: .state, url: .target_url}' | jq -s '.')
             all=$(jq -n --argjson a "$runs" --argjson b "$sts" '$a + $b')
             total=$(jq 'length' <<<"$all")
-            failed=$(jq -r '[.[] | select(.status == "completed" and (.conclusion | IN("success","skipped","neutral") | not)) | "\(.name): \(.conclusion)"] | join("\n")' <<<"$all")
+            failed=$(jq -r '[.[] | select(.status == "completed" and (.conclusion | IN("success","skipped","neutral") | not)) | "\(.name): \(.conclusion) \(.url // "")"] | join("\n")' <<<"$all")
             pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$all")
             elapsed=$(( $(date +%s) - start ))
             if [ -n "$failed" ]; then
