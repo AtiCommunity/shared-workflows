@@ -88,8 +88,8 @@ jobs:
           FLAVOR: ${{ needs.detecter.outputs.flavor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image="oxsecurity/megalinter:v10.2.0"
-          [ "$FLAVOR" = all ] || image="oxsecurity/megalinter-$FLAVOR:v10.2.0"
+          image="ghcr.io/oxsecurity/megalinter:v10.2.0"
+          [ "$FLAVOR" = all ] || image="ghcr.io/oxsecurity/megalinter-$FLAVOR:v10.2.0"
           # Un `.mega-linter.yml` dans le dépôt fait foi : on ne passe alors aucun réglage par défaut
           # (une variable d'environnement l'emporterait sur le fichier).
           if [ -f .mega-linter.yml ] || [ -f .mega-linter.yaml ]; then
