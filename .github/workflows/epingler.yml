@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Résoudre les tags
@@ -29,6 +29,6 @@ jobs:
               out=$(git ls-remote "$url" "refs/tags/$tag" "refs/tags/$tag^{}")
               sha=$(awk '/\^\{\}$/ {print $1; exit}' <<<"$out")
               [ -n "$sha" ] || sha=$(awk 'NR==1 {print $1}' <<<"$out")
-              [ -n "$sha" ] || { echo "::error::tag introuvable : $ref"; continue; }
+              [ -n "$sha" ] || { echo "::error::tag introuvable : $ref"; git ls-remote --tags --refs "$url" | awk '{sub("refs/tags/","",$2); print $2}' | sort -V | tail -8 | sed 's/^/  disponible : /'; continue; }
               echo "$ref $sha" | tee -a "$GITHUB_STEP_SUMMARY"
             done
