@@ -1,7 +1,7 @@
 name: CI
 
 # Organization CI: detects the project type and only runs what applies.
-# Meant for "Require workflows to pass before merging" (like warden.yml).
+# Meant as the only workflow of "Require workflows to pass before merging".
 # Per-repository opt-out: Actions variable SHARED_CI=off. See the README.
 
 on:

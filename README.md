@@ -2,33 +2,6 @@
 
 Shared workflows of the AtiCommunity organization.
 
-## `warden.yml`: the Warden
-
-Waits for **every other workflow run and check** on the commit (workflow runs of any event, checks from other apps, statuses) to finish, and fails if any of them fails. No list of names to maintain: it adapts to each project (tests, e2e, CodeQL, MegaLinter… only if they exist).
-
-- No fixed delay: GitHub creates every workflow run of the event, CodeQL default setup included, before the Warden starts, so the set to wait for is known at once. It also waits for the "CodeQL" result check when a CodeQL run exists.
-- Only the latest run of each workflow counts (a run cancelled by a newer push or a re-run is ignored). It excludes itself and gives up after 40 min.
-- Minimal permissions (`actions: read`, `checks: read`, `statuses: read`), no third-party action.
-
-### Enable it on every repository
-
-1. Organization → **Settings** → **Rules** → **Rulesets** → **New branch ruleset**.
-2. Name: `Protect main`; **Enforcement status**: `Active` (or `Evaluate` to try it first).
-3. **Target repositories**: *All repositories* (or a selection).
-4. **Target branches**: *Include default branch*.
-5. Check **Require workflows to pass before merging** → **Add workflow**:
-   - repository: `AtiCommunity/shared-workflows`
-   - branch/ref: `main`
-   - path: `.github/workflows/warden.yml`
-6. Also check **Require a pull request before merging** and **Block force pushes**, then **Create**.
-
-The `shared-workflows` repository must allow access to its workflows from the organization (Settings → Actions → General → Access).
-
-### Limits
-
-- The Warden does not replace checks: it only waits for them. A project without any CI passes at once.
-- A check posted late by an external app (not GitHub Actions) may be missed: make it a required status check in the ruleset if it matters.
-
 ## `ci.yml`: the CI
 
 Detects the project type and only runs what applies:
@@ -40,7 +13,21 @@ Detects the project type and only runs what applies:
 - dependency review (public repository, or variable `DEPENDENCY_REVIEW=true`);
 - Trivy (if there is a Dockerfile). CodeQL stays on "default setup".
 
-Add it to the ruleset like the Warden, with the path `.github/workflows/ci.yml`.
+### Enable it on every repository
+
+1. Organization → **Settings** → **Rules** → **Rulesets** → **New branch ruleset**.
+2. Name: `Protect main`; **Enforcement status**: `Active` (or `Evaluate` to try it first).
+3. **Target repositories**: *All repositories* (or a selection).
+4. **Target branches**: *Include default branch*.
+5. Check **Require workflows to pass before merging** → **Add workflow**:
+   - repository: `AtiCommunity/shared-workflows`
+   - branch/ref: `main`
+   - path: `.github/workflows/ci.yml`
+6. Also check **Require a pull request before merging** and **Block force pushes**, then **Create**.
+
+The `shared-workflows` repository must allow access to its workflows from the organization (Settings → Actions → General → Access).
+
+A repository's own workflows are not required by this ruleset: add their checks as required status checks if they must pass.
 Disable it on a repository: Actions variable `SHARED_CI=off` (the former `CI_COMMUNE=off` still works), or exclude the repository from the ruleset.
 
 Third-party actions are pinned by commit SHA. To change one, run the `Pin actions` workflow:
