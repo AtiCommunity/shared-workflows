@@ -1,34 +1,158 @@
 name: Pin actions
 
-# Run manually: resolves every action referenced by a tag (owner/repo@tag) to its
-# commit SHA and prints the mapping in the log and the job summary.
-# GITHUB_TOKEN cannot edit workflows: apply the SHAs with a commit.
+# Finds every action and reusable workflow referenced by a tag or a branch
+# (owner/repo@v4, owner/repo/path@main) and replaces the ref with its commit SHA,
+# keeping the ref as a comment: "uses: owner/repo@<sha> # v4".
+#
+# - Pull request from this repository + GitHub App configured (variable PIN_APP_CLIENT_ID,
+#   secret PIN_APP_PRIVATE_KEY, app permissions Contents + Workflows: write): the fix is
+#   committed to the PR branch. A push by the app triggers the workflows again
+#   (a push by GITHUB_TOKEN would not, and GITHUB_TOKEN cannot edit workflow files anyway).
+# - Otherwise (fork, no app): the job fails and its summary shows the patch to apply.
+# - Manual run: only prints the patch.
+#
+# Tags are resolved with an anonymous `git ls-remote` (the API is refused by some owners).
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - "action.yml"
+      - "action.yaml"
   workflow_dispatch:
+
+concurrency:
+  group: pin-actions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  resolve:
+  pin:
+    name: pin
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          # The PR branch itself (not the merge commit), so the fix can be pushed on top of it.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Resolve tags
+
+      - name: Pin refs
+        id: pin
+        shell: python
+        run: |
+          import glob, os, re, subprocess
+
+          files = sorted(set(
+              glob.glob(".github/workflows/*.y*ml")
+              + glob.glob(".github/actions/**/action.y*ml", recursive=True)
+              + glob.glob("action.y*ml")
+          ))
+          line_re = re.compile(
+              r"""^(?P<head>\s*(?:-\s+)?uses:\s*)(?P<q>["']?)"""
+              r"""(?P<action>(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[^@\s"']+)?)"""
+              r"""@(?P<ref>[^\s"'#]+)(?P=q)(?P<tail>\s*(?:#.*)?)$"""
+          )
+          cache, pins, errors = {}, [], []
+
+          def resolve(repo, ref):
+              key = (repo.lower(), ref)
+              if key not in cache:
+                  out = subprocess.run(
+                      ["git", "ls-remote", f"https://github.com/{repo}",
+                       f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}", f"refs/heads/{ref}"],
+                      capture_output=True, text=True, timeout=60,
+                      env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                  ).stdout.split("\n")
+                  refs = dict(reversed(l.split("\t")) for l in out if "\t" in l)
+                  cache[key] = (refs.get(f"refs/tags/{ref}^{{}}") or refs.get(f"refs/tags/{ref}")
+                                or refs.get(f"refs/heads/{ref}"))
+              return cache[key]
+
+          for path in files:
+              with open(path, encoding="utf-8") as f:
+                  lines = f.readlines()
+              changed = False
+              for i, line in enumerate(lines):
+                  m = line_re.match(line.rstrip("\n"))
+                  if not m or re.fullmatch(r"[0-9a-f]{40}", m["ref"]):
+                      continue
+                  sha = resolve(m["repo"], m["ref"])
+                  if not sha:
+                      errors.append(f"{path}:{i + 1}: {m['action']}@{m['ref']} not found")
+                      continue
+                  lines[i] = f"{m['head']}{m['q']}{m['action']}@{sha}{m['q']} # {m['ref']}\n"
+                  pins.append(f"{path}:{i + 1}: {m['action']}@{m['ref']} -> {sha}")
+                  changed = True
+              if changed:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.writelines(lines)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+              s.write("## Pin actions\n\n")
+              if not pins and not errors:
+                  s.write("Every action is already pinned by commit SHA.\n")
+              for p in pins:
+                  print(p)
+                  s.write(f"- `{p}`\n")
+              for e in errors:
+                  print(f"::error::{e}")
+                  s.write(f"- :x: `{e}`\n")
+              if pins:
+                  diff = subprocess.run(["git", "diff"], capture_output=True, text=True).stdout
+                  s.write(f"\n<details><summary>Patch</summary>\n\n```diff\n{diff}```\n</details>\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as o:
+              o.write(f"changed={'true' if pins else 'false'}\n")
+              o.write(f"errors={'true' if errors else 'false'}\n")
+
+      - name: App token
+        id: app
+        if: >-
+          steps.pin.outputs.changed == 'true'
+          && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && vars.PIN_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PIN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PIN_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Push the fix to the PR branch
+        id: push
+        if: steps.app.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          grep -rhoE 'uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@ ]+)?@[^ #]+' .github/workflows \
-            | sed 's/^uses: //' | sort -u | while read -r ref; do
-              repo=${ref%%@*}; tag=${ref##*@}
-              case "$tag" in [0-9a-f]*) [ ${#tag} -eq 40 ] && continue ;; esac
-              url="https://github.com/$(cut -d/ -f1,2 <<<"$repo")"
-              out=$(git ls-remote "$url" "refs/tags/$tag" "refs/tags/$tag^{}")
-              sha=$(awk '/\^\{\}$/ {print $1; exit}' <<<"$out")
-              [ -n "$sha" ] || sha=$(awk 'NR==1 {print $1}' <<<"$out")
-              [ -n "$sha" ] || { echo "::error::tag not found: $ref"; git ls-remote --tags --refs "$url" | awk '{sub("refs/tags/","",$2); print $2}' | sort -V | tail -8 | sed 's/^/  available: /'; continue; }
-              echo "$ref $sha" | tee -a "$GITHUB_STEP_SUMMARY"
-            done
+          user_id=$(GH_TOKEN="$TOKEN" gh api "users/${APP_SLUG}[bot]" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git commit -qam "ci: épingler les actions par empreinte SHA"
+          git push -q "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${HEAD_REF}"
+          echo "::notice::Actions pinned and pushed to ${HEAD_REF}: the checks run again on the new commit."
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Result
+        if: always()
+        env:
+          CHANGED: ${{ steps.pin.outputs.changed }}
+          ERRORS: ${{ steps.pin.outputs.errors }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$ERRORS" = true ]; then
+            echo "::error::Some refs could not be resolved (see the summary)."; exit 1
+          fi
+          if [ "$CHANGED" = true ] && [ "$PUSHED" != true ] && [ "$EVENT" = pull_request ]; then
+            echo "::error::Actions referenced by tag or branch: apply the patch from the job summary (fork or GitHub App not configured, so it could not be pushed)."
+            exit 1
+          fi
