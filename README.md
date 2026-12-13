@@ -30,8 +30,7 @@ The `shared-workflows` repository must allow access to its workflows from the or
 A repository's own workflows are not required by this ruleset: add their checks as required status checks if they must pass.
 Disable it on a repository: Actions variable `SHARED_CI=off` (the former `CI_COMMUNE=off` still works), or exclude the repository from the ruleset.
 
-Third-party actions are pinned by commit SHA. To change one, run the `Pin actions` workflow:
-it prints the SHA of each tag, to copy into the files.
+Third-party actions are pinned by commit SHA: see `pin-actions.yml` below.
 
 Details per project type:
 
@@ -51,3 +50,18 @@ The `shared-workflows` repository must allow access to its workflows from the or
 Copyright (C) 2026 AtiCommunity.
 
 This project is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (`AGPL-3.0-or-later`).
+
+## `pin-actions.yml`: pin actions automatically
+
+Runs on every pull request that touches `.github/workflows/`, `.github/actions/` or `action.yml`, and by hand.
+Every action or reusable workflow referenced by a tag or a branch (`owner/repo@v4`, `…@main`) is replaced by its commit SHA, the ref kept as a comment (`owner/repo@<sha> # v4`). Tags are resolved with an anonymous `git ls-remote`.
+
+- **PR from this repository**: the fix is committed to the PR branch by a GitHub App, so the checks run again on the new commit.
+- **PR from a fork**, or no app configured: nothing is pushed; the job fails and its summary shows the patch to apply.
+- **Manual run**: only prints the patch.
+
+`GITHUB_TOKEN` cannot be used: it cannot change workflow files, and its pushes do not trigger workflows. Set up the app once:
+
+1. Organization → **Settings** → **Developer settings** → **GitHub Apps** → **New GitHub App** (e.g. `aticommunity-pin-actions`), webhook off, repository permissions **Contents: Read and write** and **Workflows: Read and write**, installable only on this account.
+2. Note its **Client ID**, generate a **private key**, then **Install** it on the repositories.
+3. Organization (or repository) → **Settings** → **Secrets and variables** → **Actions**: variable `PIN_APP_CLIENT_ID`, secret `PIN_APP_PRIVATE_KEY`.
